@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Restu Rider</string>
+    <string name="title_activity_main">Restu Rider</string>
+    <string name="package_name">sbs.restu.rider</string>
+    <string name="custom_url_scheme">sbs.restu.rider</string>
+</resources>

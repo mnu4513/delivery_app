@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Restu Rider</title>
+  <style>
+    :root { color-scheme: light; }
+    body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
+      background: #f9f5ee; color: #1f1b16; font-family: system-ui, "Segoe UI", Roboto, sans-serif; text-align: center; padding: 24px; box-sizing: border-box; }
+    .brand { font-family: Georgia, serif; font-size: 26px; letter-spacing: .32em; text-transform: uppercase; padding-left: .32em; }
+    h1 { font-family: Georgia, serif; font-weight: 500; font-size: 28px; margin: 0; }
+    p { margin: 0; color: #746a5e; font-size: 14px; max-width: 320px; line-height: 1.5; }
+    button { margin-top: 6px; border: 0; border-radius: 999px; background: #1f1b16; color: #f9f5ee; font-size: 15px; font-weight: 600; padding: 14px 28px; }
+  </style>
+</head>
+<body>
+  <div class="brand">Restu</div>
+  <h1>You're offline</h1>
+  <p>We can't reach Restu right now. Check your mobile data or Wi-Fi, then try again.</p>
+  <button onclick="location.href='https://www.restu.sbs/delivery'">Try again</button>
+  <script>
+    // Come back by itself as soon as the site answers again. Android's WebView doesn't
+    // reliably fire the "online" event, so also check every few seconds.
+    var HOME = "https://www.restu.sbs/delivery";
+    var checking = false;
+    function check() {
+      if (checking) return;
+      checking = true;
+      fetch("https://www.restu.sbs/favicon.ico?ping=" + Date.now(), { mode: "no-cors", cache: "no-store" })
+        .then(function () { location.href = HOME; })
+        .catch(function () { checking = false; });
+    }
+    window.addEventListener("online", check);
+    setInterval(check, 5000);
+  </script>
+</body>
+</html>

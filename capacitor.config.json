@@ -1,0 +1,28 @@
+{
+  "appId": "sbs.restu.rider",
+  "appName": "Restu Rider",
+  "webDir": "www",
+  "server": {
+    "url": "https://www.restu.sbs/delivery",
+    "errorPath": "offline.html",
+    "allowNavigation": ["restu.sbs", "www.restu.sbs"]
+  },
+  "android": {
+    "appendUserAgent": "RestuRiderApp/1.0",
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 1200,
+      "launchAutoHide": true,
+      "backgroundColor": "#f9f5ee",
+      "showSpinner": false
+    },
+    "StatusBar": {
+      "overlaysWebView": false,
+      "style": "LIGHT",
+      "backgroundColor": "#fffdf9"
+    }
+  }
+}
