@@ -10,6 +10,17 @@ reach the app without shipping a new APK.
   accounts a notice instead of the shop.
 - Google Maps directions and phone calls open in the Maps app and the dialer.
 - New-request chime plays without a tap (`MainActivity.java`).
+- **Delivery alerts with the app closed** (`RiderAlertService.java`): once a rider signs in,
+  a foreground service keeps a live connection to the server and rings the phone the
+  moment the restaurant assigns them an order, even when the app is swiped away or the
+  screen is off. Tapping the alert opens the order. It also alerts when an order the rider
+  is delivering is cancelled, catches up on anything assigned while the phone was offline,
+  and starts again after a reboot. A quiet "Delivery alerts are on" notification shows
+  while it runs; **Pause alerts** stops it until the app is opened again. Signing out
+  stops it.
+- On first sign-in the app asks to allow notifications and to run without battery
+  restrictions (so alerts keep coming while the phone sleeps).
+- Back closes an open sheet first, then goes back a page.
 - No connection: `www/offline.html`, which reloads by itself when the network returns.
 
 ## Install on a phone
@@ -39,8 +50,12 @@ Release builds need a signing key: `./gradlew assembleRelease` after adding a
 Icons and splash screens come from `assets/`; regenerate with
 `npx capacitor-assets generate --android --iconBackgroundColor '#1f1b16' --splashBackgroundColor '#f9f5ee' --splashBackgroundColorDark '#13110f'`.
 
-## Known limit
+## Alert reliability
 
-Alerts arrive over the site's live socket, so they only reach a rider while the app is
-open (or recently backgrounded). Alerts with the screen off need push notifications
-(Firebase Cloud Messaging), which needs a Firebase project for the app.
+Some phone makers (Xiaomi, Oppo, Vivo, Realme, Samsung on some models) stop background
+apps more aggressively than stock Android. On those phones, also allow **Autostart** and
+set battery use to **No restrictions** for Restu Rider in the phone's settings. Force-
+stopping the app turns alerts off until it is opened again.
+
+For alerts that arrive even if Android kills the app, the next step would be Firebase
+Cloud Messaging push, which needs a Firebase project for the app.
