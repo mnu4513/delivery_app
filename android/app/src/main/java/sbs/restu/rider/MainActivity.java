@@ -12,6 +12,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import androidx.activity.EdgeToEdge;
@@ -25,11 +26,14 @@ import org.json.JSONArray;
 public class MainActivity extends BridgeActivity {
     static final String EXTRA_URL = "sbs.restu.rider.URL";
     private static final int ASK_NOTIFICATIONS = 7;
+    private static final int ASK_LOCATION = 8;
     private static final long SESSION_CHECK_MS = 4000;
 
     private static volatile boolean visible;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean askedThisRun;
+    private boolean askingNotifications;
+    private boolean locationWanted;
 
     // While the app is on screen the page itself chimes, so the alert service stays quiet.
     static boolean isVisible() {
@@ -48,6 +52,8 @@ public class MainActivity extends BridgeActivity {
         // The rider page plays a chime when a new delivery request arrives over the socket.
         // A WebView blocks sound that doesn't follow a tap, so allow it here.
         settings.setMediaPlaybackRequiresUserGesture(false);
+        // The rider page calls this to share the rider's position while they carry an order.
+        getBridge().getWebView().addJavascriptInterface(new RiderBridge(), "RestuRider");
 
         openFromAlert(getIntent());
     }
@@ -75,6 +81,11 @@ public class MainActivity extends BridgeActivity {
         RiderSession.setPaused(this, false);
         RiderAlertService.start(this);
         handler.post(checkSession);
+        // Back from the app's settings with location now allowed: start sharing.
+        if ("denied".equals(RiderLocation.state()) && RiderLocation.permitted(this)) {
+            RiderLocation.setState("waiting");
+            RiderAlertService.shareLocation(this);
+        }
     }
 
     @Override
@@ -132,6 +143,7 @@ public class MainActivity extends BridgeActivity {
         askedThisRun = true;
         if (Build.VERSION.SDK_INT >= 33
             && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            askingNotifications = true;
             ActivityCompat.requestPermissions(this, new String[] { Manifest.permission.POST_NOTIFICATIONS }, ASK_NOTIFICATIONS);
             return;
         }
@@ -141,7 +153,83 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
-        if (requestCode == ASK_NOTIFICATIONS) askBatteryOnce();
+        if (requestCode == ASK_NOTIFICATIONS) {
+            askingNotifications = false;
+            // The page asked for location while the notification question was on screen.
+            if (locationWanted) startLocation();
+            else askBatteryOnce();
+        }
+        if (requestCode == ASK_LOCATION) {
+            locationWanted = false;
+            if (RiderLocation.permitted(this)) {
+                RiderAlertService.shareLocation(this);
+            } else {
+                RiderLocation.setState("denied");
+            }
+        }
+    }
+
+    // Asks for location the first time; after a "Don't allow" the system dialog no longer
+    // shows, so the app's settings page opens instead.
+    private void startLocation() {
+        if (RiderLocation.permitted(this)) {
+            locationWanted = false;
+            RiderAlertService.shareLocation(this);
+            return;
+        }
+        if (askingNotifications) {
+            locationWanted = true;
+            return;
+        }
+        SharedPreferences prefs = getSharedPreferences("rider_app", MODE_PRIVATE);
+        boolean askedBefore = prefs.getBoolean("askedLocation", false);
+        if (askedBefore && !ActivityCompat.shouldShowRequestPermissionRationale(this, Manifest.permission.ACCESS_FINE_LOCATION)) {
+            if (!"denied".equals(RiderLocation.state())) {
+                RiderLocation.setState("denied"); // say so on the page first; the button opens settings
+            } else {
+                startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
+            }
+            return;
+        }
+        prefs.edit().putBoolean("askedLocation", true).apply();
+        locationWanted = true;
+        RiderLocation.setState("waiting");
+        ActivityCompat.requestPermissions(this, new String[] { Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION }, ASK_LOCATION);
+    }
+
+    // Called from the rider page (on a WebView thread). Acts only for the restaurant's own site.
+    private class RiderBridge {
+        private void onSite(Runnable r) {
+            runOnUiThread(() -> {
+                String url = getBridge().getWebView().getUrl();
+                if (url != null && url.startsWith(RiderAlertService.SITE + "/")) r.run();
+            });
+        }
+
+        @JavascriptInterface
+        public void shareLocation() {
+            onSite(() -> {
+                // The page asks again every time it loads: don't reopen settings unasked.
+                if ("denied".equals(RiderLocation.state()) && !RiderLocation.permitted(MainActivity.this)) return;
+                startLocation();
+            });
+        }
+
+        @JavascriptInterface
+        public void allowLocation() {
+            onSite(MainActivity.this::startLocation);
+        }
+
+        @JavascriptInterface
+        public String locationState() {
+            if (!RiderLocation.permitted(MainActivity.this) && "denied".equals(RiderLocation.state())) return "denied";
+            return RiderLocation.state();
+        }
+
+        @JavascriptInterface
+        public void openLocationSettings() {
+            onSite(() -> startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)));
+        }
     }
 
     // Battery saving can pause the alert connection while the phone sleeps. Ask once to exempt the app.

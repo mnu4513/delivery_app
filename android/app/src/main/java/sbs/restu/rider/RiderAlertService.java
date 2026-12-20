@@ -43,6 +43,7 @@ public class RiderAlertService extends Service {
     static final String SITE = "https://www.restu.sbs";
 
     static final String ACTION_STOP = "sbs.restu.rider.STOP_ALERTS";
+    static final String ACTION_SHARE_LOCATION = "sbs.restu.rider.SHARE_LOCATION";
     static final String CHANNEL_REQUESTS = "delivery_requests";
     static final String CHANNEL_UPDATES = "order_updates";
     static final String CHANNEL_SERVICE = "alerts_status";
@@ -52,6 +53,9 @@ public class RiderAlertService extends Service {
     private Socket socket;
     private String connectedToken;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
+    // Location goes out on its own thread, so a slow catch-up fetch never holds it back.
+    private final ExecutorService locationIo = Executors.newSingleThreadExecutor();
+    private RiderLocation location;
 
     // Starts the service if the rider is signed in and hasn't turned alerts off.
     static void start(Context c) {
@@ -62,6 +66,17 @@ public class RiderAlertService extends Service {
             // Android refuses a foreground service started from the background in some states;
             // it starts again the next time the app opens.
             Log.w(TAG, "could not start alerts", e);
+        }
+    }
+
+    // The rider page asks for this while the rider carries an order. Called with the app on
+    // screen, which Android requires before a service may use location.
+    static void shareLocation(Context c) {
+        if (!RiderSession.signedIn(c)) return;
+        try {
+            ContextCompat.startForegroundService(c, new Intent(c, RiderAlertService.class).setAction(ACTION_SHARE_LOCATION));
+        } catch (RuntimeException e) {
+            Log.w(TAG, "could not start location sharing", e);
         }
     }
 
@@ -78,6 +93,26 @@ public class RiderAlertService extends Service {
         super.onCreate();
         running = true;
         createChannels(this);
+        location = new RiderLocation(this, locationIo, this::goForeground);
+    }
+
+    // The service's type and notification follow whether it is sharing location right now.
+    private boolean goForeground() {
+        boolean sharing = location != null && location.isRunning();
+        int type = 0;
+        if (Build.VERSION.SDK_INT >= 34) {
+            type = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE;
+            if (sharing) type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION;
+        } else if (Build.VERSION.SDK_INT >= 29 && sharing) {
+            type = ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION;
+        }
+        try {
+            ServiceCompat.startForeground(this, SERVICE_NOTIFICATION, serviceNotification(sharing), type);
+            return true;
+        } catch (RuntimeException e) {
+            Log.w(TAG, "could not go foreground", e);
+            return false;
+        }
     }
 
     @Override
@@ -87,17 +122,20 @@ public class RiderAlertService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
-        int type = Build.VERSION.SDK_INT >= 34 ? ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE : 0;
-        try {
-            ServiceCompat.startForeground(this, SERVICE_NOTIFICATION, serviceNotification(), type);
-        } catch (RuntimeException e) {
+        boolean share = intent != null && ACTION_SHARE_LOCATION.equals(intent.getAction());
+        if (share && RiderLocation.permitted(this)) location.start();
+        if (!goForeground()) {
             // Android can refuse when restarting the service in the background. Opening the app starts it again.
-            Log.w(TAG, "could not go foreground", e);
+            if (location.isRunning()) {
+                location.stop();
+                if (goForeground()) return START_STICKY;
+            }
             stopSelf();
             return START_NOT_STICKY;
         }
         String token = RiderSession.token(this);
-        if (token == null || RiderSession.paused(this)) {
+        if (token == null || (RiderSession.paused(this) && !location.isRunning())) {
+            location.stop();
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -247,7 +285,7 @@ public class RiderAlertService extends Service {
         }
     }
 
-    private Notification serviceNotification() {
+    private Notification serviceNotification(boolean sharing) {
         Intent open = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         PendingIntent tap = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE);
         PendingIntent off = PendingIntent.getService(
@@ -255,10 +293,11 @@ public class RiderAlertService extends Service {
         return new NotificationCompat.Builder(this, CHANNEL_SERVICE)
             .setSmallIcon(R.drawable.ic_stat_rider)
             .setColor(0xFFB08442)
-            .setContentTitle("Delivery alerts are on")
-            .setContentText("New requests ring even with the app closed.")
-            .setStyle(new NotificationCompat.BigTextStyle().bigText(
-                "New requests ring even with the app closed. If you pause alerts, they come back when you open the app."))
+            .setContentTitle(sharing ? "Sharing your location" : "Delivery alerts are on")
+            .setContentText(sharing ? "The customer can follow you on a map until you deliver." : "New requests ring even with the app closed.")
+            .setStyle(new NotificationCompat.BigTextStyle().bigText(sharing
+                ? "The customer can follow you on a map until you mark the order delivered. New requests still ring."
+                : "New requests ring even with the app closed. If you pause alerts, they come back when you open the app."))
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setOngoing(true)
             .setShowWhen(false)
@@ -307,8 +346,10 @@ public class RiderAlertService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        if (location != null) location.stop();
         disconnect();
         io.shutdownNow();
+        locationIo.shutdownNow();
         super.onDestroy();
     }
 
